@@ -2,8 +2,11 @@ package com.travelai.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.travelai.dto.Preferences;
@@ -20,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.client.ChatClient;
@@ -266,6 +270,122 @@ class TravelAgentTest {
 
       Map<String, Object> output = travelAgent.extractResultData(result);
       assertThat(output).isEmpty();
+    }
+  }
+
+  @Nested
+  class SearchAccommodationsDirect {
+    @Test
+    void citySearchCallsAccommodationSearchDirectlyWithoutSuggestions() {
+      stubParams(
+          "{\"query\":\"Paris\",\"arrival\":\"2099-04-10\",\"departure\":\"2099-04-12\",\"adults\":2,\"rooms\":1}");
+      McpSchema.CallToolResult toolResult = mock(McpSchema.CallToolResult.class);
+      when(toolResult.structuredContent())
+          .thenReturn(
+              Map.of(
+                  "output",
+                  "[{\"accommodation_id\":\"A\",\"accommodation_name\":\"Hotel Paris\"}]",
+                  "system_message",
+                  "ok"));
+      when(mcpClient.callTool(any(McpSchema.CallToolRequest.class))).thenReturn(toolResult);
+
+      List<Map<String, Object>> result =
+          travelAgent.searchAccommodationsDirect("Find a hotel in Paris");
+
+      ArgumentCaptor<McpSchema.CallToolRequest> requestCaptor =
+          ArgumentCaptor.forClass(McpSchema.CallToolRequest.class);
+      verify(mcpClient, times(1)).callTool(requestCaptor.capture());
+      McpSchema.CallToolRequest request = requestCaptor.getValue();
+      assertThat(request.name()).isEqualTo("trivago-accommodation-search");
+      assertThat(request.arguments())
+          .containsEntry("query", "Paris")
+          .containsEntry("arrival", "2099-04-10")
+          .containsEntry("departure", "2099-04-12")
+          .containsEntry("adults", 2)
+          .containsEntry("rooms", 1)
+          .doesNotContainKeys("ns", "id");
+      assertThat(result).hasSize(1);
+      assertThat(result.get(0).get("accommodation_id")).isEqualTo("A");
+    }
+
+    @Test
+    void radiusSearchParsesOutputArray() {
+      stubParams(
+          "{\"query\":\"Eiffel Tower\",\"latitude\":48.8584,\"longitude\":2.2945,"
+              + "\"arrival\":\"2099-04-10\",\"departure\":\"2099-04-12\",\"adults\":2,\"rooms\":1}");
+      McpSchema.CallToolResult toolResult = mock(McpSchema.CallToolResult.class);
+      when(toolResult.structuredContent())
+          .thenReturn(
+              Map.of(
+                  "output",
+                  "[{\"accommodation_id\":\"B\"}]",
+                  "system_message",
+                  "ok"));
+      when(mcpClient.callTool(any(McpSchema.CallToolRequest.class))).thenReturn(toolResult);
+
+      List<Map<String, Object>> result =
+          travelAgent.searchAccommodationsDirect("Find a hotel near the Eiffel Tower");
+
+      ArgumentCaptor<McpSchema.CallToolRequest> requestCaptor =
+          ArgumentCaptor.forClass(McpSchema.CallToolRequest.class);
+      verify(mcpClient, times(1)).callTool(requestCaptor.capture());
+      McpSchema.CallToolRequest request = requestCaptor.getValue();
+      assertThat(request.name()).isEqualTo("trivago-accommodation-radius-search");
+      assertThat(request.arguments()).doesNotContainKey("radius");
+      assertThat(result).hasSize(1);
+      assertThat(result.get(0).get("accommodation_id")).isEqualTo("B");
+    }
+
+    @Test
+    void invalidOutputReturnsEmptyList() {
+      stubParams(
+          "{\"query\":\"Paris\",\"arrival\":\"2099-04-10\",\"departure\":\"2099-04-12\",\"adults\":2,\"rooms\":1}");
+      McpSchema.CallToolResult toolResult = mock(McpSchema.CallToolResult.class);
+      when(toolResult.structuredContent())
+          .thenReturn(Map.of("output", "not valid json", "system_message", "ok"));
+      when(mcpClient.callTool(any(McpSchema.CallToolRequest.class))).thenReturn(toolResult);
+
+      List<Map<String, Object>> result =
+          travelAgent.searchAccommodationsDirect("Find a hotel in Paris");
+
+      assertThat(result).isEmpty();
+    }
+
+    @Test
+    void nullAccommodationEntryReturnsEmptyList() {
+      stubParams(
+          "{\"query\":\"Paris\",\"arrival\":\"2099-04-10\",\"departure\":\"2099-04-12\",\"adults\":2,\"rooms\":1}");
+      McpSchema.CallToolResult toolResult = mock(McpSchema.CallToolResult.class);
+      when(toolResult.structuredContent())
+          .thenReturn(Map.of("output", "[null]", "system_message", "ok"));
+      when(mcpClient.callTool(any(McpSchema.CallToolRequest.class))).thenReturn(toolResult);
+
+      List<Map<String, Object>> result =
+          travelAgent.searchAccommodationsDirect("Find a hotel in Paris");
+
+      assertThat(result).isEmpty();
+    }
+
+    @Test
+    void missingOutputReturnsEmptyList() {
+      stubParams(
+          "{\"query\":\"Paris\",\"arrival\":\"2099-04-10\",\"departure\":\"2099-04-12\",\"adults\":2,\"rooms\":1}");
+      McpSchema.CallToolResult toolResult = mock(McpSchema.CallToolResult.class);
+      when(toolResult.structuredContent()).thenReturn(Map.of("system_message", "ok"));
+      when(mcpClient.callTool(any(McpSchema.CallToolRequest.class))).thenReturn(toolResult);
+
+      List<Map<String, Object>> result =
+          travelAgent.searchAccommodationsDirect("Find a hotel in Paris");
+
+      assertThat(result).isEmpty();
+    }
+
+    private void stubParams(String json) {
+      when(chatClient.prompt()).thenReturn(requestSpec);
+      when(requestSpec.system(anyString())).thenReturn(requestSpec);
+      when(requestSpec.user(anyString())).thenReturn(requestSpec);
+      when(requestSpec.call()).thenReturn(callResponse);
+      when(callResponse.content()).thenReturn(json);
     }
   }
 

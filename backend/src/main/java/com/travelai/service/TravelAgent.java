@@ -164,7 +164,7 @@ public class TravelAgent {
   }
 
   @SuppressWarnings("unchecked")
-  private List<Map<String, Object>> searchAccommodationsDirect(String message) {
+  List<Map<String, Object>> searchAccommodationsDirect(String message) {
     try {
       if (mcpClients.isEmpty()) {
         log.warn("No MCP clients available");
@@ -224,7 +224,6 @@ public class TravelAgent {
         Map<String, Object> radiusArgs = new HashMap<>();
         radiusArgs.put("latitude", latitude);
         radiusArgs.put("longitude", longitude);
-        radiusArgs.put("radius", 5000);
         radiusArgs.put("arrival", arrival);
         radiusArgs.put("departure", departure);
         radiusArgs.put("adults", adults);
@@ -235,37 +234,9 @@ public class TravelAgent {
                 new McpSchema.CallToolRequest("trivago-accommodation-radius-search", radiusArgs));
         searchData = extractResultData(radiusResult);
       } else {
-        // Step 2b: City search — get location ID first
-        McpSchema.CallToolResult suggestResult =
-            mcpClient.callTool(
-                new McpSchema.CallToolRequest(
-                    "trivago-search-suggestions", Map.of("query", query)));
-        Map<String, Object> suggestData = extractResultData(suggestResult);
-        log.info("Suggest data keys: {}", suggestData.keySet());
-
-        List<Map<String, Object>> suggestions =
-            (List<Map<String, Object>>) suggestData.get("suggestions");
-        log.info("Suggestions: {}", suggestions != null ? suggestions.size() + " items" : "null");
-        if (suggestions == null || suggestions.isEmpty()) return List.of();
-
-        Map<String, Object> bestSuggestion = suggestions.get(0);
-        log.info("Best suggestion keys: {}, values: {}", bestSuggestion.keySet(), bestSuggestion);
-        // Handle both lowercase (ns/id) and uppercase (NS/ID) keys
-        Number ns = (Number) bestSuggestion.getOrDefault("ns", bestSuggestion.get("NS"));
-        Number id = (Number) bestSuggestion.getOrDefault("id", bestSuggestion.get("ID"));
-        log.info(
-            "Using ns={}, id={}, arrival={}, departure={}, adults={}, rooms={}",
-            ns,
-            id,
-            arrival,
-            departure,
-            adults,
-            rooms);
-
-        // Step 3: Search accommodations at location
+        // Step 2b: City search
         Map<String, Object> searchArgs = new HashMap<>();
-        searchArgs.put("ns", ns);
-        searchArgs.put("id", id);
+        searchArgs.put("query", query);
         searchArgs.put("arrival", arrival);
         searchArgs.put("departure", departure);
         searchArgs.put("adults", adults);
@@ -277,16 +248,19 @@ public class TravelAgent {
         searchData = extractResultData(searchResult);
       }
 
-      // Extract accommodations from result
-      log.info(
-          "Search data keys: {}, full: {}",
-          searchData.keySet(),
-          searchData.toString().substring(0, Math.min(500, searchData.toString().length())));
+      Object output = searchData.get("output");
+      if (!(output instanceof String outputJson) || outputJson.isBlank()) {
+        log.warn("MCP result missing output field: {}", searchData.keySet());
+        return List.of();
+      }
       List<Map<String, Object>> accommodations =
-          (List<Map<String, Object>>) searchData.get("accommodations");
-      log.info(
-          "Accommodations: {}", accommodations != null ? accommodations.size() + " items" : "null");
-      return accommodations != null ? accommodations : List.of();
+          objectMapper.readValue(outputJson, new TypeReference<>() {});
+      if (accommodations == null || accommodations.contains(null)) {
+        log.warn("MCP result contained a null accommodation entry");
+        return List.of();
+      }
+      log.info("Accommodations: {} items", accommodations.size());
+      return accommodations;
 
     } catch (Exception e) {
       log.warn("Direct MCP search failed: {} — {}", e.getClass().getSimpleName(), e.getMessage());
