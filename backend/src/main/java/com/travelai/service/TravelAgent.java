@@ -248,13 +248,19 @@ public class TravelAgent {
         searchData = extractResultData(searchResult);
       }
 
-      Object output = searchData.get("output");
-      if (!(output instanceof String outputJson) || outputJson.isBlank()) {
-        log.warn("MCP result missing output field: {}", searchData.keySet());
+      Object accommodationsData = searchData.get("output");
+      if (accommodationsData == null) {
+        accommodationsData = searchData.get("accommodations");
+      }
+      if (accommodationsData == null
+          || (accommodationsData instanceof String json && json.isBlank())) {
+        log.warn("MCP result missing accommodations payload: {}", searchData.keySet());
         return List.of();
       }
       List<Map<String, Object>> accommodations =
-          objectMapper.readValue(outputJson, new TypeReference<>() {});
+          accommodationsData instanceof String json
+              ? objectMapper.readValue(json, new TypeReference<>() {})
+              : objectMapper.convertValue(accommodationsData, new TypeReference<>() {});
       if (accommodations == null || accommodations.contains(null)) {
         log.warn("MCP result contained a null accommodation entry");
         return List.of();

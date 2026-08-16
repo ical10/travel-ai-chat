@@ -309,6 +309,27 @@ class TravelAgentTest {
     }
 
     @Test
+    void citySearchParsesStructuredAccommodationsArray() {
+      stubParams(
+          "{\"query\":\"Paris\",\"arrival\":\"2099-04-10\",\"departure\":\"2099-04-12\",\"adults\":2,\"rooms\":1}");
+      McpSchema.CallToolResult toolResult = mock(McpSchema.CallToolResult.class);
+      when(toolResult.structuredContent())
+          .thenReturn(
+              Map.of(
+                  "accommodations",
+                  List.of(Map.of("accommodation_id", "A", "accommodation_name", "Hotel Paris")),
+                  "system_message",
+                  "ok"));
+      when(mcpClient.callTool(any(McpSchema.CallToolRequest.class))).thenReturn(toolResult);
+
+      List<Map<String, Object>> result =
+          travelAgent.searchAccommodationsDirect("Find a hotel in Paris");
+
+      assertThat(result).hasSize(1);
+      assertThat(result.get(0).get("accommodation_id")).isEqualTo("A");
+    }
+
+    @Test
     void radiusSearchParsesOutputArray() {
       stubParams(
           "{\"query\":\"Eiffel Tower\",\"latitude\":48.8584,\"longitude\":2.2945,"
